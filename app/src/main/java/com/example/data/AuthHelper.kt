@@ -3,12 +3,16 @@ package com.example.data
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.pm.PackageManager
+import android.os.Build
 import android.util.Log
 import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.credentials.exceptions.GetCredentialException
+import java.security.MessageDigest
 import com.example.R
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
@@ -39,6 +43,34 @@ tailrec fun Context?.findActivity(): Activity? = when (this) {
     is Activity -> this
     is ContextWrapper -> baseContext.findActivity()
     else -> null
+}
+
+/**
+ * Returns the colon-separated uppercase SHA-1 fingerprint of the currently installed APK
+ * so mismatches with Firebase Console can be spotted directly on device.
+ */
+@Suppress("DEPRECATION")
+fun getAppSigningSha1(context: Context): String {
+    return try {
+        val pm = context.packageManager
+        val certBytes: ByteArray? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val info = pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNING_CERTIFICATES)
+            info.signingInfo?.apkContentsSigners?.firstOrNull()?.toByteArray()
+                ?: info.signingInfo?.signingCertificateHistory?.firstOrNull()?.toByteArray()
+        } else {
+            val info = pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNATURES)
+            info.signatures?.firstOrNull()?.toByteArray()
+        }
+        if (certBytes == null) {
+            "Unavailable"
+        } else {
+            MessageDigest.getInstance("SHA-1")
+                .digest(certBytes)
+                .joinToString(":") { "%02X".format(it) }
+        }
+    } catch (_: Exception) {
+        "Unavailable"
+    }
 }
 
 fun FirebaseAuth.authStateFlow(): Flow<FirebaseUser?> = callbackFlow {
@@ -117,7 +149,7 @@ fun launchGoogleSignIn(
     credentialManager: CredentialManager,
     scope: CoroutineScope,
     onAuthSuccess: (FirebaseUser) -> Unit,
-    onAuthCancelled: () -> Unit,
+    onAuthCancelled: (String?) -> Unit,
     onAuthError: (String) -> Unit
 ) {
     val activity = context.findActivity() ?: run {
@@ -151,19 +183,24 @@ fun launchGoogleSignIn(
                 if (user != null) {
                     onAuthSuccess(user)
                 } else {
-                    onAuthError("Could not complete Google Sign-In.")
+                    onAuthError("Could not complete Google Sign-In (empty user).")
                 }
             } else {
-                onAuthError("Unexpected credential type received.")
+                onAuthError("Unexpected credential type: ${credential.type}")
             }
         } catch (e: GetCredentialCancellationException) {
-            Log.w(AUTH_TAG, "Google Sign-In flow cancelled or dismissed: ${e.message}", e)
-            onAuthCancelled()
+            val detail = e.errorMessage?.toString() ?: e.message.orEmpty()
+            Log.w(AUTH_TAG, "Google Sign-In flow cancelled: $detail", e)
+            onAuthCancelled(detail.ifBlank { "Sign-in was cancelled or blocked by Google Play Services." })
+        } catch (e: GetCredentialException) {
+            val detail = e.errorMessage?.toString() ?: e.localizedMessage ?: "Credential error"
+            Log.e(AUTH_TAG, "CredentialManager error (${e.type}): $detail", e)
+            onAuthError("${e.javaClass.simpleName}: $detail")
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             Log.e(AUTH_TAG, "Google Sign-In failed", e)
-            onAuthError(e.localizedMessage ?: "Sign in failed. Please try again.")
+            onAuthError("${e.javaClass.simpleName}: ${e.localizedMessage ?: "Sign in failed. Please try again."}")
         }
     }
 }

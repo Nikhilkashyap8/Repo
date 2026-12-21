@@ -1,11 +1,15 @@
 package com.example.ui.screens
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -13,12 +17,15 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.Block
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Login
 import androidx.compose.material3.Button
@@ -50,6 +57,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import com.example.data.OWNER_ADMIN_EMAIL
+import com.example.data.getAppSigningSha1
 import com.example.data.launchGoogleSignIn
 import com.example.data.performSignOut
 import com.example.ui.theme.NkBlush
@@ -78,6 +86,7 @@ fun AdminLoginScreen(
 
     var isLoading by remember { mutableStateOf(false) }
     var authError by remember { mutableStateOf<String?>(null) }
+    val appSha1 = remember(context) { getAppSigningSha1(context) }
 
     val unauthorizedUser = currentUser != null &&
         !(currentUser.isEmailVerified && currentUser.email.equals(OWNER_ADMIN_EMAIL, ignoreCase = false))
@@ -113,6 +122,7 @@ fun AdminLoginScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
+                .verticalScroll(rememberScrollState())
                 .padding(20.dp),
             contentAlignment = Alignment.Center
         ) {
@@ -245,8 +255,9 @@ fun AdminLoginScreen(
                                             onOwnerVerified()
                                         }
                                     },
-                                    onAuthCancelled = {
+                                    onAuthCancelled = { reason ->
                                         isLoading = false
+                                        authError = reason ?: "Sign-in cancelled."
                                     },
                                     onAuthError = { msg ->
                                         isLoading = false
@@ -291,6 +302,48 @@ fun AdminLoginScreen(
                             .height(48.dp)
                     ) {
                         Text("Return to Storefront", color = NkInk)
+                    }
+
+                    Spacer(Modifier.height(14.dp))
+
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = NkSurfaceAlt,
+                        border = BorderStroke(1.dp, NkBorder),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp)
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Installed App SHA-1",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = NkMuted
+                                )
+                                Text(
+                                    text = appSha1,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = NkInk
+                                )
+                            }
+                            IconButton(
+                                onClick = {
+                                    val cm = context.getSystemService(ClipboardManager::class.java)
+                                    cm?.setPrimaryClip(ClipData.newPlainText("App SHA-1", appSha1))
+                                    Toast.makeText(context, "SHA-1 copied", Toast.LENGTH_SHORT).show()
+                                },
+                                modifier = Modifier.testTag("copy_sha1_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.ContentCopy,
+                                    contentDescription = "Copy SHA-1 fingerprint",
+                                    tint = NkMagenta,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
                     }
                 }
             }

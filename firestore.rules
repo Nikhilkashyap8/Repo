@@ -1,0 +1,196 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net: default deny everything
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---- Shared Hardened Primitives ----
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    // Strictly locks admin access to the single verified owner email
+    function isOwner() {
+      return isSignedIn() &&
+             request.auth.token.email_verified == true &&
+             request.auth.token.email == 'dicetechnology6@gmail.com';
+    }
+
+    function isValidId(id) {
+      return id is string &&
+             id.size() >= 1 &&
+             id.size() <= 128 &&
+             id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isRecentTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    // ---- Entity Validators ----
+    function isValidCategory(cat) {
+      return cat in ['Smartphones', 'Chargers', 'Earbuds', 'Covers', 'Cables', 'Accessories'];
+    }
+
+    function isValidCondition(cond) {
+      return cond in ['New', 'Refurbished - Superb', 'Refurbished - Good'];
+    }
+
+    function isValidOrderStatus(status) {
+      return status in ['Pending', 'Confirmed', 'Shipped', 'Delivered', 'Cancelled'];
+    }
+
+    function isValidProduct(data) {
+      return data.title is string && data.title.size() >= 2 && data.title.size() <= 120 &&
+             data.category is string && isValidCategory(data.category) &&
+             data.description is string && data.description.size() <= 2000 &&
+             data.price is int && data.price >= 1 && data.price <= 500000 &&
+             data.mrp is int && data.mrp >= data.price && data.mrp <= 1000000 &&
+             data.stockCount is int && data.stockCount >= 0 && data.stockCount <= 10000 &&
+             data.inStock is bool &&
+             data.condition is string && isValidCondition(data.condition) &&
+             data.warranty is string && data.warranty.size() <= 100 &&
+             data.rating is number && data.rating >= 0 && data.rating <= 5 &&
+             data.ratingCount is int && data.ratingCount >= 0 && data.ratingCount <= 100000 &&
+             data.imageUrls is list && data.imageUrls.size() <= 8 &&
+             (data.imageUrls.size() == 0 || (data.imageUrls[0] is string && data.imageUrls[0].size() <= 600)) &&
+             data.freeDelivery is bool &&
+             isRecentTimestamp(data.updatedAt);
+    }
+
+    function isValidStoreSettings(data) {
+      return data.codCharge is int && data.codCharge >= 0 && data.codCharge <= 1000 &&
+             data.freeCodAbove is int && data.freeCodAbove >= 0 && data.freeCodAbove <= 100000 &&
+             data.deliveryFee is int && data.deliveryFee >= 0 && data.deliveryFee <= 1000 &&
+             data.freeDeliveryAbove is int && data.freeDeliveryAbove >= 0 && data.freeDeliveryAbove <= 100000 &&
+             data.announcementText is string && data.announcementText.size() <= 180 &&
+             data.whatsappNumber is string && data.whatsappNumber.size() <= 15 &&
+             data.storeName is string && data.storeName.size() >= 2 && data.storeName.size() <= 80 &&
+             isRecentTimestamp(data.updatedAt);
+    }
+
+    function isValidOrderData(data) {
+      return data.orderNumber is string && data.orderNumber.size() >= 4 && data.orderNumber.size() <= 32 &&
+             data.customerName is string && data.customerName.size() >= 2 && data.customerName.size() <= 100 &&
+             data.phone is string && data.phone.matches('^[0-9]{10}$') &&
+             data.pincode is string && data.pincode.matches('^[0-9]{6}$') &&
+             data.address is string && data.address.size() >= 5 && data.address.size() <= 400 &&
+             data.cityState is string && data.cityState.size() >= 2 && data.cityState.size() <= 120 &&
+             data.paymentMode in ['COD', 'Prepaid'] &&
+             data.items is list && data.items.size() >= 1 && data.items.size() <= 25 &&
+             data.items[0] is map &&
+             data.subtotal is int && data.subtotal >= 1 && data.subtotal <= 5000000 &&
+             data.codCharge is int && data.codCharge >= 0 && data.codCharge <= 5000 &&
+             data.deliveryFee is int && data.deliveryFee >= 0 && data.deliveryFee <= 5000 &&
+             data.totalAmount is int && data.totalAmount >= 1 && data.totalAmount <= 5010000 &&
+             data.totalAmount == (data.subtotal + data.codCharge + data.deliveryFee) &&
+             data.status is string && isValidOrderStatus(data.status) &&
+             isRecentTimestamp(data.updatedAt);
+    }
+
+    // ---- Products Catalog (Public read-only, Owner-only write) ----
+    match /products/{productId} {
+      allow get: if isValidId(productId);
+      allow list: if true;
+
+      allow create: if isOwner() &&
+                       isValidId(productId) &&
+                       incoming().keys().hasAll([
+                         'title', 'category', 'description', 'price', 'mrp',
+                         'stockCount', 'inStock', 'condition', 'warranty',
+                         'rating', 'ratingCount', 'imageUrls', 'freeDelivery',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'title', 'category', 'description', 'price', 'mrp',
+                         'stockCount', 'inStock', 'condition', 'warranty',
+                         'rating', 'ratingCount', 'imageUrls', 'freeDelivery',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       isRecentTimestamp(incoming().createdAt) &&
+                       isValidProduct(incoming());
+
+      allow update: if isOwner() &&
+                       isValidId(productId) &&
+                       isValidProduct(incoming()) &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'title', 'category', 'description', 'price', 'mrp',
+                         'stockCount', 'inStock', 'condition', 'warranty',
+                         'rating', 'ratingCount', 'imageUrls', 'freeDelivery',
+                         'updatedAt'
+                       ]);
+
+      allow delete: if isOwner() && isValidId(productId);
+    }
+
+    // ---- Global Store Settings (Public get for COD/banner, Owner-only write) ----
+    match /store_settings/{settingId} {
+      allow get: if settingId == 'global';
+      allow list: if isOwner();
+
+      allow create: if isOwner() &&
+                       settingId == 'global' &&
+                       incoming().keys().hasAll([
+                         'codCharge', 'freeCodAbove', 'deliveryFee', 'freeDeliveryAbove',
+                         'announcementText', 'whatsappNumber', 'storeName', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'codCharge', 'freeCodAbove', 'deliveryFee', 'freeDeliveryAbove',
+                         'announcementText', 'whatsappNumber', 'storeName', 'updatedAt'
+                       ]) &&
+                       isValidStoreSettings(incoming());
+
+      allow update: if isOwner() &&
+                       settingId == 'global' &&
+                       isValidStoreSettings(incoming()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'codCharge', 'freeCodAbove', 'deliveryFee', 'freeDeliveryAbove',
+                         'announcementText', 'whatsappNumber', 'storeName', 'updatedAt'
+                       ]);
+
+      allow delete: if false;
+    }
+
+    // ---- Customer Orders (Public create Pending only; Owner-only get/list/update/delete) ----
+    match /orders/{orderId} {
+      allow get: if isOwner() && isValidId(orderId);
+      allow list: if isOwner();
+
+      allow create: if isValidId(orderId) &&
+                       incoming().keys().hasAll([
+                         'orderNumber', 'customerName', 'phone', 'pincode',
+                         'address', 'cityState', 'paymentMode', 'items',
+                         'subtotal', 'codCharge', 'deliveryFee', 'totalAmount',
+                         'status', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'orderNumber', 'customerName', 'phone', 'pincode',
+                         'address', 'cityState', 'paymentMode', 'items',
+                         'subtotal', 'codCharge', 'deliveryFee', 'totalAmount',
+                         'status', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().status == 'Pending' &&
+                       isRecentTimestamp(incoming().createdAt) &&
+                       isValidOrderData(incoming());
+
+      allow update: if isOwner() &&
+                       isValidId(orderId) &&
+                       isValidOrderData(incoming()) &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+
+      allow delete: if isOwner() && isValidId(orderId);
+    }
+  }
+}

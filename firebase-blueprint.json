@@ -1,0 +1,80 @@
+{
+  "entities": {
+    "Product": {
+      "title": "Product",
+      "description": "Catalog product for NK Communication (refurbished smartphones and new mobile accessories).",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "description": "Product display title (2-120 chars)." },
+        "category": { "type": "string", "enum": ["Smartphones", "Chargers", "Earbuds", "Covers", "Cables", "Accessories"] },
+        "description": { "type": "string", "description": "Full product specifications and description." },
+        "price": { "type": "integer", "description": "Selling price in INR (₹)." },
+        "mrp": { "type": "integer", "description": "Maximum retail price in INR (₹), >= price." },
+        "stockCount": { "type": "integer", "description": "Available inventory units." },
+        "inStock": { "type": "boolean", "description": "Whether the product is purchasable." },
+        "condition": { "type": "string", "enum": ["New", "Refurbished - Superb", "Refurbished - Good"] },
+        "warranty": { "type": "string", "description": "Warranty label shown on product detail page." },
+        "rating": { "type": "number", "description": "Average star rating (0-5)." },
+        "ratingCount": { "type": "integer", "description": "Total number of customer ratings." },
+        "imageUrls": { "type": "array", "description": "Up to 8 image URLs or drawable: resource keys." },
+        "freeDelivery": { "type": "boolean", "description": "Whether free delivery badge applies." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Set via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Set via FieldValue.serverTimestamp()." }
+      },
+      "required": ["title", "category", "description", "price", "mrp", "stockCount", "inStock", "condition", "warranty", "rating", "ratingCount", "imageUrls", "freeDelivery", "createdAt", "updatedAt"]
+    },
+    "StoreSettings": {
+      "title": "StoreSettings",
+      "description": "Global storefront pricing, COD charges, delivery fee, and announcement banner.",
+      "type": "object",
+      "properties": {
+        "codCharge": { "type": "integer", "description": "COD fee in INR." },
+        "freeCodAbove": { "type": "integer", "description": "Minimum subtotal for free COD (0 disables auto-free)." },
+        "deliveryFee": { "type": "integer", "description": "Standard delivery fee in INR." },
+        "freeDeliveryAbove": { "type": "integer", "description": "Minimum subtotal for free delivery." },
+        "announcementText": { "type": "string", "description": "Storefront announcement ticker text." },
+        "whatsappNumber": { "type": "string", "description": "Merchant WhatsApp number with country code." },
+        "storeName": { "type": "string", "description": "Public storefront name." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Set via FieldValue.serverTimestamp()." }
+      },
+      "required": ["codCharge", "freeCodAbove", "deliveryFee", "freeDeliveryAbove", "announcementText", "whatsappNumber", "storeName", "updatedAt"]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "Customer order submitted from storefront checkout; readable and manageable only by owner.",
+      "type": "object",
+      "properties": {
+        "orderNumber": { "type": "string", "description": "Human-readable unique Order ID." },
+        "customerName": { "type": "string", "description": "Customer full name." },
+        "phone": { "type": "string", "description": "10-digit Indian mobile number." },
+        "pincode": { "type": "string", "description": "6-digit Indian postal pincode." },
+        "address": { "type": "string", "description": "Full street/house delivery address." },
+        "cityState": { "type": "string", "description": "City and State." },
+        "paymentMode": { "type": "string", "enum": ["COD", "Prepaid"] },
+        "items": { "type": "array", "description": "Bounded list (1-25) of ordered line item maps." },
+        "subtotal": { "type": "integer", "description": "Line items subtotal in INR." },
+        "codCharge": { "type": "integer", "description": "Applied COD fee in INR." },
+        "deliveryFee": { "type": "integer", "description": "Applied delivery fee in INR." },
+        "totalAmount": { "type": "integer", "description": "Grand total payable in INR." },
+        "status": { "type": "string", "enum": ["Pending", "Confirmed", "Shipped", "Delivered", "Cancelled"] },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Set via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Set via FieldValue.serverTimestamp()." }
+      },
+      "required": ["orderNumber", "customerName", "phone", "pincode", "address", "cityState", "paymentMode", "items", "subtotal", "codCharge", "deliveryFee", "totalAmount", "status", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/products/{productId}": {
+      "schema": { "$ref": "#/entities/Product" },
+      "description": "Public read-only product catalog; owner-only create/update/delete."
+    },
+    "/store_settings/{settingId}": {
+      "schema": { "$ref": "#/entities/StoreSettings" },
+      "description": "Global storefront configuration doc (settingId == 'global'); public get, owner-only write."
+    },
+    "/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/Order" },
+      "description": "Customer orders; public validated create (Pending only), owner-only get/list/update/delete."
+    }
+  }
+}

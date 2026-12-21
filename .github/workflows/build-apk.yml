@@ -57,6 +57,24 @@ jobs:
             echo "Generated CI debug.keystore."
           fi
 
+      - name: Prepare Firebase config (or CI fallback)
+        env:
+          GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
+        run: |
+          if [ -n "$GOOGLE_SERVICES_JSON_BASE64" ]; then
+            echo "$GOOGLE_SERVICES_JSON_BASE64" | base64 -d > app/google-services.json
+            echo "Decoded app/google-services.json from GitHub Secrets."
+          elif [ ! -f app/google-services.json ]; then
+            mkdir -p app/src/debug/res/values
+            cat > app/src/debug/res/values/ci_google_services_fallback.xml << 'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <string name="default_web_client_id" translatable="false"></string>
+          </resources>
+          EOF
+            echo "Warning: app/google-services.json not found in repo; created temporary CI fallback resource."
+          fi
+
       - name: Make Gradle wrapper executable
         run: chmod +x gradlew
 

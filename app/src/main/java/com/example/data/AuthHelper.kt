@@ -79,6 +79,10 @@ fun attemptAutoSignIn(
         onResult(null)
         return
     }
+    if (clientId.isBlank()) {
+        onResult(null)
+        return
+    }
     val googleIdOption = GetGoogleIdOption.Builder()
         .setFilterByAuthorizedAccounts(true)
         .setServerClientId(clientId)
@@ -124,6 +128,10 @@ fun launchGoogleSignIn(
         context.getString(R.string.default_web_client_id)
     } catch (_: Exception) {
         onAuthError("Google Sign-In configuration missing.")
+        return
+    }
+    if (clientId.isBlank()) {
+        onAuthError("Firebase Google Sign-In config (google-services.json) is missing in this build.")
         return
     }
     val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()

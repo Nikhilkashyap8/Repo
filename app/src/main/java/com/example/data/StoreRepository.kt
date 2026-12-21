@@ -10,6 +10,7 @@ import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 import java.text.SimpleDateFormat
@@ -17,16 +18,19 @@ import java.util.Date
 import java.util.Locale
 import kotlin.random.Random
 
-class StoreRepository(private val db: FirebaseFirestore) {
+class StoreRepository(private val db: FirebaseFirestore?) {
 
-    private val auth = Firebase.auth
+    val isFirebaseReady: Boolean get() = db != null
+    private val auth get() = if (db != null) Firebase.auth else null
 
-    private val productsCol get() = db.collection("products")
-    private val settingsDoc get() = db.collection("store_settings").document("global")
-    private val ordersCol get() = db.collection("orders")
+    private val productsCol get() = checkNotNull(db) { "Firebase is not configured in this build." }.collection("products")
+    private val settingsDoc get() = checkNotNull(db) { "Firebase is not configured in this build." }.collection("store_settings").document("global")
+    private val ordersCol get() = checkNotNull(db) { "Firebase is not configured in this build." }.collection("orders")
 
     private fun requireOwnerAuth(): String {
-        val user = auth.currentUser
+        val currentAuth = auth
+            ?: throw IllegalStateException("Firebase is not configured in this build (missing google-services.json).")
+        val user = currentAuth.currentUser
             ?: throw IllegalStateException("Please sign in with Google as the store owner.")
         if (!isVerifiedOwner(user)) {
             throw SecurityException("Access denied. Only $OWNER_ADMIN_EMAIL can perform admin actions.")
@@ -36,8 +40,9 @@ class StoreRepository(private val db: FirebaseFirestore) {
 
     // ---- Public Storefront Streams ----
 
-    fun observeProducts(): Flow<List<Product>> =
-        productsCol.snapshots()
+    fun observeProducts(): Flow<List<Product>> {
+        if (db == null) return flowOf(emptyList())
+        return productsCol.snapshots()
             .map { snapshot ->
                 snapshot.toObjects(Product::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                     .sortedByDescending { it.createdAt?.seconds ?: 0L }
@@ -50,9 +55,11 @@ class StoreRepository(private val db: FirebaseFirestore) {
                 handleFirestoreError(fsErr ?: error, OperationType.LIST, "products")
                 throw error
             }
+    }
 
-    fun observeStoreSettings(): Flow<StoreSettings> =
-        settingsDoc.snapshots()
+    fun observeStoreSettings(): Flow<StoreSettings> {
+        if (db == null) return flowOf(StoreSettings())
+        return settingsDoc.snapshots()
             .map { snapshot ->
                 if (snapshot.exists()) {
                     snapshot.toObject(StoreSettings::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -69,11 +76,13 @@ class StoreRepository(private val db: FirebaseFirestore) {
                 handleFirestoreError(fsErr ?: error, OperationType.GET, "store_settings/global")
                 throw error
             }
+    }
 
     // ---- Owner-Only Orders Stream ----
 
-    fun observeOrdersForOwner(): Flow<List<CustomerOrder>> =
-        ordersCol.snapshots()
+    fun observeOrdersForOwner(): Flow<List<CustomerOrder>> {
+        if (db == null) return flowOf(emptyList())
+        return ordersCol.snapshots()
             .map { snapshot ->
                 snapshot.toObjects(CustomerOrder::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                     .sortedByDescending { it.createdAt?.seconds ?: 0L }
@@ -83,11 +92,12 @@ class StoreRepository(private val db: FirebaseFirestore) {
                     .filterIsInstance<FirebaseFirestoreException>()
                     .firstOrNull()
                 if (fsErr == null && error is CancellationException) throw error
-                if (isVerifiedOwner(auth.currentUser)) {
+                if (isVerifiedOwner(auth?.currentUser)) {
                     handleFirestoreError(fsErr ?: error, OperationType.LIST, "orders")
                 }
                 throw error
             }
+    }
 
     // ---- Public Order Creation ----
 
@@ -101,6 +111,9 @@ class StoreRepository(private val db: FirebaseFirestore) {
         cartItems: List<CartItem>,
         settings: StoreSettings
     ): Result<CustomerOrder> {
+        if (db == null) {
+            return Result.failure(IllegalStateException("Firebase is not configured in this build (missing google-services.json)."))
+        }
         val docRef = ordersCol.document()
         return try {
             val cleanName = customerName.trim()
@@ -210,6 +223,9 @@ class StoreRepository(private val db: FirebaseFirestore) {
         imageUrls: List<String>,
         freeDelivery: Boolean
     ): Result<Unit> {
+        if (db == null) {
+            return Result.failure(IllegalStateException("Firebase is not configured in this build (missing google-services.json)."))
+        }
         val isCreate = productId.isNullOrBlank()
         val docRef = if (isCreate) productsCol.document() else productsCol.document(productId)
         return try {
@@ -283,6 +299,9 @@ class StoreRepository(private val db: FirebaseFirestore) {
     }
 
     suspend fun toggleProductStock(product: Product, inStock: Boolean): Result<Unit> {
+        if (db == null) {
+            return Result.failure(IllegalStateException("Firebase is not configured in this build (missing google-services.json)."))
+        }
         val docRef = productsCol.document(product.id)
         return try {
             requireOwnerAuth()
@@ -303,6 +322,9 @@ class StoreRepository(private val db: FirebaseFirestore) {
     }
 
     suspend fun deleteProduct(productId: String): Result<Unit> {
+        if (db == null) {
+            return Result.failure(IllegalStateException("Firebase is not configured in this build (missing google-services.json)."))
+        }
         val docRef = productsCol.document(productId)
         return try {
             requireOwnerAuth()
@@ -320,6 +342,9 @@ class StoreRepository(private val db: FirebaseFirestore) {
     // ---- Owner-Only Store Settings ----
 
     suspend fun saveStoreSettings(settings: StoreSettings): Result<Unit> {
+        if (db == null) {
+            return Result.failure(IllegalStateException("Firebase is not configured in this build (missing google-services.json)."))
+        }
         return try {
             requireOwnerAuth()
             val cleanAnnouncement = settings.announcementText.trim().take(180)
@@ -354,6 +379,9 @@ class StoreRepository(private val db: FirebaseFirestore) {
     // ---- Owner-Only Order Management ----
 
     suspend fun updateOrderStatus(orderId: String, newStatus: String): Result<Unit> {
+        if (db == null) {
+            return Result.failure(IllegalStateException("Firebase is not configured in this build (missing google-services.json)."))
+        }
         val docRef = ordersCol.document(orderId)
         return try {
             requireOwnerAuth()
@@ -375,6 +403,9 @@ class StoreRepository(private val db: FirebaseFirestore) {
     }
 
     suspend fun deleteOrder(orderId: String): Result<Unit> {
+        if (db == null) {
+            return Result.failure(IllegalStateException("Firebase is not configured in this build (missing google-services.json)."))
+        }
         val docRef = ordersCol.document(orderId)
         return try {
             requireOwnerAuth()
@@ -394,6 +425,8 @@ class StoreRepository(private val db: FirebaseFirestore) {
      * using bundled studio photography so the owner can test or customize immediately.
      */
     suspend fun seedStarterCatalog(): Result<Unit> {
+        val firestore = db
+            ?: return Result.failure(IllegalStateException("Firebase is not configured in this build (missing google-services.json)."))
         return try {
             requireOwnerAuth()
             val starters = listOf(

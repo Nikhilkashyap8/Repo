@@ -28,9 +28,12 @@ import com.example.ui.screens.OrderConfirmationScreen
 import com.example.ui.screens.ProductDetailScreen
 import com.example.ui.screens.StorefrontScreen
 import com.example.ui.theme.NKCommunicationTheme
+import androidx.compose.ui.platform.LocalContext
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.flow.flowOf
 
 sealed interface AppScreen {
     data object Storefront : AppScreen
@@ -54,16 +57,27 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun NkAppRoot() {
-    val auth = remember { Firebase.auth }
-    val currentUser by auth.authStateFlow().collectAsStateWithLifecycle(initialValue = auth.currentUser)
+    val context = LocalContext.current
+    val firebaseReady = remember(context) {
+        try {
+            FirebaseApp.getApps(context).isNotEmpty() || FirebaseApp.initializeApp(context) != null
+        } catch (_: Exception) {
+            false
+        }
+    }
+    val auth = remember(firebaseReady) { if (firebaseReady) Firebase.auth else null }
+    val currentUser by (auth?.authStateFlow() ?: remember { flowOf(null) })
+        .collectAsStateWithLifecycle(initialValue = auth?.currentUser)
 
     val storeViewModel: StoreViewModel = viewModel(
         key = "public_storefront",
         factory = viewModelFactory {
             initializer {
                 val app = checkNotNull(this[APPLICATION_KEY])
-                val dbId = app.getString(R.string.firestore_database_id)
-                val db = FirebaseFirestore.getInstance(dbId)
+                val db = if (firebaseReady) {
+                    val dbId = app.getString(R.string.firestore_database_id)
+                    FirebaseFirestore.getInstance(dbId)
+                } else null
                 StoreViewModel(StoreRepository(db))
             }
         }
